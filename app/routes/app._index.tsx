@@ -50,8 +50,9 @@ function decodeWeight(field: Metafield) {
     const units: Record<string, string> = {
       grams: "g", kilograms: "kg", ounces: "oz", pounds: "lb",
     };
-    if (!Object.hasOwn(units, unit)) return null;
-    return { value, unit };
+    const normalisedUnit = unit.toLowerCase();
+    if (!Object.hasOwn(units, normalisedUnit)) return null;
+    return { value, unit: normalisedUnit };
   } catch {
     return null;
   }
