@@ -1,3 +1,4 @@
+import { POLARIS_URL } from "./polaris";
 import "@shopify/shopify-app-react-router/adapters/node";
 import {
   ApiVersion,
@@ -8,6 +9,7 @@ import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prism
 import prisma from "./db.server";
 
 const shopify = shopifyApp({
+  polarisUrl: POLARIS_URL,
   apiKey: process.env.SHOPIFY_API_KEY,
   apiSecretKey: process.env.SHOPIFY_API_SECRET || "",
   apiVersion: ApiVersion.July26,

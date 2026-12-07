@@ -2,6 +2,7 @@
   "name": "trailhead-spec-manager",
   "private": true,
   "scripts": {
+    "test": "node --test app/lib/spec-manager/*.test.ts",
     "build": "react-router build",
     "dev": "shopify app dev",
     "config:link": "shopify app config link",
@@ -41,7 +42,7 @@
   },
   "devDependencies": {
     "@shopify/api-codegen-preset": "^1.2.0",
-    "@shopify/polaris-types": "^2.0.0",
+    "@shopify/polaris-types": "1.0.1",
     "@types/eslint": "^9.6.1",
     "@types/node": "^22.18.8",
     "@types/react": "^18.3.25",

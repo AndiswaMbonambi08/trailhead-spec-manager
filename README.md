@@ -235,3 +235,320 @@ Shopify:
 Internationalization:
 
 - [Internationalizing your app](https://shopify.dev/docs/apps/best-practices/internationalization/getting-started)
+
+
+---
+
+# Assignment 13.4: Trailhead Gear Spec Manager
+
+An embedded Shopify app (React Router, TypeScript, Polaris web components)
+that lists the Trailhead Gear products' three specification metafields,
+edits them with server-side validation, and creates the metafield
+definitions on a store that does not have them.
+
+Status notes in this file are deliberate. Anything under "Evidence
+required" has not been checked unless a result or screenshot is attached.
+
+## Run it
+
+Versions the app was built and tested with:
+
+- Node v24.19.0 and npm 11.17.0
+- Shopify CLI 5.0.1
+- React Router TypeScript template; Polaris types pinned to 1.0.1
+
+Steps (Windows PowerShell 5.1):
+
+1. Install dependencies with the cutoff used for this project:
+
+   ```powershell
+   npm install --before=2026-11-23
+   ```
+
+   `package-lock.json` is committed. Do not run `npm audit fix --force`.
+
+2. Create the session database (Prisma, SQLite) with the template's `setup`
+   script from `package.json`:
+
+   ```powershell
+   npm run setup
+   ```
+
+   The session database and any `.env` file are local only and must not be
+   committed.
+
+3. Start the app against the development store:
+
+   ```powershell
+   shopify app dev
+   ```
+
+   Choose the store when prompted. Press `P` to open the app and approve the
+   installation. The app runs embedded in the Shopify admin.
+
+4. Product data comes from the store's own products. In the Trailhead Gear
+   development store these were imported from the Trailhead Gear CSV, and the
+   specifications are the merchant-owned product metafields `custom.weight`,
+   `custom.waterproof_rating` and `custom.materials`. The app stores no
+   product data of its own.
+
+### Checks
+
+```powershell
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+The unit tests run TypeScript directly with Node's built-in test runner.
+They have been run on the Node 24 runtime listed above only. Node 22.12
+compatibility has not been verified and is not claimed.
+
+Lint currently reports a warning: TypeScript 5.9.3 is outside the range the
+installed `typescript-eslint` parser officially supports.
+
+### Fresh partner store
+
+To check that setup works without manual preparation:
+
+1. Create a new development store.
+2. Import only the Trailhead Gear products CSV. Do not create any
+   metafield definitions by hand.
+3. Install the Trailhead Gear theme from the theme repository if the theme
+   checks below are wanted.
+4. Run `shopify app dev` against that store and install the app.
+5. Open the app. The home page creates any missing definitions (never any
+   values). Check Settings, Custom data, Products for the three definitions.
+6. Edit a product, save it, and confirm the values on the theme's product
+   page, product card and weight stat.
+
+## App decisions
+
+### 1. Routes and server responsibilities
+
+- `/app`: the authenticated loader first runs definition setup, then reads a
+  page of ten products with their three specification metafields.
+- `/app/products/:id`: the authenticated loader runs definition setup, then
+  reads the selected product and the current definition constraints.
+- `/app/products/:id`: the authenticated action reads the submitted form,
+  re-reads the definitions and the product from Shopify, validates, and
+  performs the writes with GraphQL variables.
+- Every loader and action calls `authenticate.admin(request)` before it
+  accesses product data or processes a submitted value.
+- The template's authentication and webhook routes are kept. Only the demo
+  pages and navigation were removed.
+- Setup runs on the authenticated server in the two loaders. The action only
+  reads definitions and never creates them.
+
+### 2. Scopes
+
+Declared: `write_products` only. No customer, order or theme access is
+requested.
+
+Not yet verified against the current reference pages: that `write_products`
+alone covers reading product metafield definitions, creating them, and
+`metafieldsSet`/`metafieldsDelete` on products. Until that check is recorded,
+the scope mapping is unconfirmed. If setup reports an access error, add the
+scope that error names and re-approve the app.
+
+### 3. Missing specifications
+
+The badge concerns `custom.weight`, `custom.waterproof_rating` and
+`custom.materials`. `custom.size_chart` is not required.
+
+Presence mirrors the Assignment 13.3 Liquid checks: `weight.value != blank`,
+`rating.value != blank`, `materials.value != blank`. This is implemented on
+the stored value (`missingSpecsFromRaw`), so an empty materials list counts
+as missing and a rating that is no longer one of the current choices still
+counts as present. Such a rating is shown as "(not a current choice)" and is
+different from an absent rating. Rows whose stored weight or materials
+cannot be decoded show "Specs need review" and never crash the table.
+
+### 4. Form inputs and server validation
+
+- Product identity comes from the route and is validated on the server.
+- Allowed fields: `weightValue`, `weightUnit`, `rating`, `materials`.
+  Unexpected fields and duplicate scalar fields are rejected.
+- Weight needs a positive finite number and a supported unit, and is compared
+  with the definition's minimum and maximum in grams. A completely empty
+  weight requests removal; a partial weight is refused.
+- Rating choices are read from the live Shopify definition on every
+  submission and used for both the select and the server check. There is no
+  second list in the app.
+- If a product's stored rating is not one of the current choices, the select
+  offers "Keep current". Choosing it leaves the stored value untouched;
+  nothing is silently rewritten. The server checks the stored value itself
+  before honouring this.
+- Materials are trimmed, blanks and exact duplicates are dropped, with
+  application limits of 20 entries and 100 characters each (application
+  limits, not Shopify's).
+- Owner, namespace, type and choices from the browser are never used. The
+  server fixes them.
+- Refusals keep the submitted input, show errors beneath the relevant
+  control, and never show the success toast.
+
+Saving and removal: all non-empty values go in a single `metafieldsSet`
+call in namespace `custom`. A cleared field is removed with a separate
+`metafieldsDelete` call, because a blank or null value is not a deletion.
+This is a deliberate departure from a literal reading of "one write": the
+single `metafieldsSet` rule is kept for every value that is stored, and the
+removal needs its own mutation. If both are needed, the set runs first. If
+the removal then fails, the result is reported as a partial failure with no
+success toast, and the form keeps the submitted input.
+
+This reasoning rests on the documented behaviour of those two mutations as
+understood when written; it has not been confirmed against the live API in
+this repository. See "Evidence required".
+
+### 5. Setup on another store
+
+On each load of `/app` and `/app/products/:id` the app reads the three
+PRODUCT definitions in namespace `custom`:
+
+- Missing definitions are created to match Assignment 13.3: `weight` (type
+  `weight`, minimum 1 g, maximum 50 kg), `waterproof_rating` (type
+  `single_line_text_field`, the four original choices) and `materials` (type
+  `list.single_line_text_field`), each with storefront access `PUBLIC_READ`.
+- Existing definitions are never changed. If one has an incompatible type or
+  unusable validations, the home page lists the problem and editing is
+  blocked.
+- Runs are safe to repeat. Concurrent runs in one server process share one
+  in-flight run. If a create fails because the definition already exists,
+  the definitions are read again and verified; any other error is reported.
+- Setup creates definitions only, never specification values.
+- If setup is unavailable, the home page shows the actionable problems and
+  disables the product picker and table; the edit page shows them and hides
+  the form.
+
+### 6. Pagination and query cost
+
+- Ten products per page. Forward uses `first: 10` with the previous page's
+  `endCursor` as `after`; backward uses `last: 10` with the current page's
+  `startCursor` as `before`. The first page has no cursor.
+- Incompatible or malformed pagination parameters return a 400.
+- `hasNextPage`, `hasPreviousPage`, `startCursor` and `endCursor` are
+  returned and connected to the table's next and previous events.
+- The catalogue is never loaded to paginate or filter in memory.
+- Query cost: each GraphQL response's `extensions.cost` is written to the
+  server log under "Spec Manager query cost". Nothing is estimated. The
+  measured values are recorded under "Evidence required".
+
+### 7. Data ownership
+
+Specs live in merchant-owned `custom` metafields because the theme and the
+merchant use them outside this app. The app does not duplicate them in
+app-owned metafields or a database. The template's server-side session
+database holds app sessions only. Tokens, `.env` files, session databases
+and database journals are never committed.
+
+### 8. What automated checks cannot prove
+
+Typecheck verifies supported component properties and TypeScript usage.
+Lint checks the configured code-quality rules. Unit tests verify validation,
+decoding, the write plan, error mapping and definition setup against a fake
+Shopify client. The route actions themselves need a real Shopify session and
+are not unit tested.
+
+These checks do not establish that installation, permissions, embedded
+navigation, resource picker behaviour, the save bar, toast timing, the real
+deletion behaviour, or theme rendering work. Those are verified manually in
+the Shopify admin (below).
+
+## Dependency review
+
+Not finished. These are the findings so far, not a clean bill of health:
+
+- npm reported 50 vulnerabilities at install. They have not yet been
+  reviewed one by one, and no `npm audit fix --force` or blanket upgrade was
+  run. Record each unresolved finding here after review.
+- npm reported five packages with install scripts that are not covered by
+  `allowScripts`. Only `@parcel/watcher` 2.6.0 (a native file-watching
+  module whose install script runs `node scripts/build-from-source.js`) has
+  been identified so far. The other four are not yet listed. Do not approve
+  all scripts at once.
+- The lint warning about TypeScript 5.9.3 and `typescript-eslint` is
+  informational.
+
+## Evidence
+
+Observed so far (screenshots and logs are in the separate work folder and
+are not part of this pull request unless attached):
+
+- Home page one and last page screenshots.
+- Backward navigation and cancelling the resource picker worked.
+- A deliberately broken negative-weight validator made its test fail, then
+  was restored.
+- A misspelt Polaris prop (`tonee` on `s-badge`) failed typecheck and
+  suggested `tone`, then was restored.
+- A misspelt query field (`titlle`) failed at runtime with "Field 'titlle'
+  doesn't exist on type 'Product'", then was restored.
+
+Evidence required (not yet checked):
+
+- Successful save and the success toast.
+- A refused value beneath its field, with the input retained.
+- A cleared spec actually removed, including what Shopify returns from the
+  removal call.
+- The saved value on the theme product page, product card and weight stat.
+- A choice changed in the live definition, followed by both the select and
+  the server check.
+- The Ridgeline Rain Jacket ("10,000 mm") opened and saved without losing
+  its stored rating.
+- A fresh partner store with only the Trailhead Gear CSV imported: setup,
+  save, theme display, partner screenshot.
+- The built app started with dummy environment keys: an unauthenticated GET
+  and POST to the edit route, with status, body and no product data.
+- Query cost log lines for the home page and edit page.
+- The save bar appearing on change and the save button not allowing a
+  duplicate submission.
+- Final `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`
+  output.
+
+## Validation test cases
+
+Implemented in `app/lib/spec-manager/*.test.ts`. Results come from running
+`npm test`; they are not asserted in this file.
+
+### Weight
+
+- Accept a positive finite number with a supported unit.
+- Accept equivalent valid weights expressed in different supported units.
+- Accept the definition's exact minimum and maximum.
+- Reject values below the minimum and above the maximum.
+- Reject -60 g, zero, NaN, Infinity and non-numeric text.
+- Reject an unknown unit, and a number without a unit.
+- Treat an empty number with the form's default unit as removal.
+- Never convert an empty numeric string to zero.
+
+### Waterproof rating
+
+- Accept a value from the supplied definition choices.
+- Reject a value not in the supplied choices.
+- Treat an empty value as removal.
+- When supplied choices change, accept the new choice and reject the removed
+  choice without changing validator code.
+
+### Materials
+
+- Trim each entry, remove blanks, and remove exact duplicates preserving
+  first-entry order and casing.
+- Reject entries or lists exceeding the documented limits.
+- Treat a list with no remaining entries as removal.
+
+### Request shape
+
+- Reject unexpected submitted fields, duplicate scalar fields, file uploads
+  where text is expected, and malformed materials input.
+- Never accept an owner, namespace, metafield type or choices from the
+  browser.
+
+### Stored values, setup and writes
+
+- Decode uppercase weight units, absent values and malformed JSON.
+- Presence follows the Liquid rules; an outdated rating is not an absent one.
+- Setup creates only what is missing, leaves existing definitions, explains
+  incompatible ones, re-reads after an already-exists conflict, and does not
+  treat other errors as success.
+- One `metafieldsSet` for stored values, a separate `metafieldsDelete` only
+  for cleared fields that exist, and partial failure reporting.
