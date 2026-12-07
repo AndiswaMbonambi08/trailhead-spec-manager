@@ -10,8 +10,16 @@ import {
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
+import { ensureDefinitions } from "../lib/spec-manager/definition-setup";
 import { productPagination } from "../lib/spec-manager/pagination";
-import { missingSpecs } from "../lib/spec-manager/spec-presence";
+import { logQueryCost } from "../lib/spec-manager/query-cost";
+import {
+  decodeMaterials,
+  decodeWeight,
+  missingSpecsFromRaw,
+  ratingState,
+  weightUnitSymbol,
+} from "../lib/spec-manager/stored-values";
 
 type Metafield = { value: string } | null;
 type Product = {
@@ -30,56 +38,46 @@ type PageInfo = {
 type ProductResponse = {
   data?: { products: { nodes: Product[]; pageInfo: PageInfo } };
   errors?: { message: string }[];
-  extensions?: {
-    cost?: { requestedQueryCost?: number; actualQueryCost?: number };
-  };
+};
+type ProductRow = {
+  id: string;
+  title: string;
+  weightText: string;
+  ratingText: string;
+  materialsText: string;
+  missing: string[];
+  malformed: boolean;
 };
 
-function decodeWeight(field: Metafield) {
-  if (!field) return null;
-  try {
-    const parsed: unknown = JSON.parse(field.value);
-    if (!parsed || typeof parsed !== "object") return null;
-    const { value, unit } = parsed as Record<string, unknown>;
-    if (
-      typeof value !== "number" ||
-      !Number.isFinite(value) ||
-      typeof unit !== "string"
-    ) return null;
+const EMPTY = "\u2014";
 
-    const units: Record<string, string> = {
-      grams: "g", kilograms: "kg", ounces: "oz", pounds: "lb",
-    };
-    const normalisedUnit = unit.toLowerCase();
-    if (!Object.hasOwn(units, normalisedUnit)) return null;
-    return { value, unit: normalisedUnit };
-  } catch {
-    return null;
-  }
-}
-
-function decodeMaterials(field: Metafield): string[] | null {
-  if (!field) return null;
-  try {
-    const parsed: unknown = JSON.parse(field.value);
-    if (
-      Array.isArray(parsed) &&
-      parsed.every((entry) => typeof entry === "string")
-    ) return parsed as string[];
-    return null;
-  } catch {
-    return null;
-  }
-}
+const emptyPageInfo: PageInfo = {
+  hasNextPage: false,
+  hasPreviousPage: false,
+  startCursor: null,
+  endCursor: null,
+};
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { admin } = await authenticate.admin(request);
+  const { admin, session } = await authenticate.admin(request);
 
   let variables: ReturnType<typeof productPagination>;
   try {
     variables = productPagination(new URL(request.url));
   } catch {
     throw new Response("Invalid pagination parameters.", { status: 400 });
+  }
+
+  // Creates any missing definitions (never any values), leaves existing
+  // definitions unchanged and explains incompatible ones. Editing is
+  // blocked while setup is unavailable.
+  const setup = await ensureDefinitions(admin, session.shop);
+  if (!setup.ok) {
+    return {
+      setupProblems: setup.problems,
+      products: [] as ProductRow[],
+      pageInfo: emptyPageInfo,
+    };
   }
 
   const response = await admin.graphql(
@@ -130,39 +128,54 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     });
   }
 
-  if (result.extensions?.cost) {
-    console.info("Spec Manager product query cost", result.extensions.cost);
-  }
+  logQueryCost("products page", result);
 
-  const products = result.data.products.nodes.map((product) => {
-    const weight = decodeWeight(product.weight);
-    const rating = product.rating?.value ?? null;
-    const materials = decodeMaterials(product.materials);
-    const units: Record<string, string> = {
-      grams: "g", kilograms: "kg", ounces: "oz", pounds: "lb",
-    };
+  const products: ProductRow[] = result.data.products.nodes.map((product) => {
+    const weight = decodeWeight(product.weight?.value);
+    const materials = decodeMaterials(product.materials?.value);
+    const rating = product.rating?.value ?? "";
+    const outdated =
+      ratingState(rating, setup.rules.ratingChoices) === "outdated";
 
-    const malformed = Boolean(
-      (product.weight && !weight) ||
-      (product.materials && !materials),
-    );
+    const ratingText = rating.trim()
+      ? outdated
+        ? `${rating} (not a current choice)`
+        : rating
+      : EMPTY;
 
     return {
       id: product.id,
       title: product.title,
-      weightText: weight ? `${weight.value} ${units[weight.unit]}` : "—",
-      ratingText: rating?.trim() ? rating : "—",
-      materialsText: materials?.length ? materials.join(", ") : "—",
-      missing: missingSpecs({ weight, rating, materials }),
-      malformed,
+      weightText:
+        weight.status === "ok"
+          ? `${weight.value.value} ${weightUnitSymbol[weight.value.unit]}`
+          : EMPTY,
+      ratingText,
+      materialsText:
+        materials.status === "ok" && materials.value.length
+          ? materials.value.join(", ")
+          : EMPTY,
+      // Same presence rules as the Assignment 13.3 theme.
+      missing: missingSpecsFromRaw({
+        weight: product.weight?.value,
+        rating: product.rating?.value,
+        materials: product.materials?.value,
+      }),
+      malformed:
+        weight.status === "malformed" || materials.status === "malformed",
     };
   });
 
-  return { products, pageInfo: result.data.products.pageInfo };
+  return {
+    setupProblems: [] as string[],
+    products,
+    pageInfo: result.data.products.pageInfo,
+  };
 };
 
 export default function ProductSpecsHome() {
-  const { products, pageInfo } = useLoaderData<typeof loader>();
+  const { setupProblems, products, pageInfo } =
+    useLoaderData<typeof loader>();
   const shopify = useAppBridge();
   const navigate = useNavigate();
   const location = useLocation();
@@ -170,6 +183,7 @@ export default function ProductSpecsHome() {
   const [pickerBusy, setPickerBusy] = useState(false);
   const [pickerError, setPickerError] = useState("");
   const busy = navigation.state !== "idle";
+  const setupBlocked = setupProblems.length > 0;
 
   function changePage(direction: "next" | "previous") {
     if (busy) return;
@@ -185,7 +199,7 @@ export default function ProductSpecsHome() {
   }
 
   async function pickProduct() {
-    if (pickerBusy) return;
+    if (pickerBusy || setupBlocked) return;
     setPickerBusy(true);
     try {
       const selection = await shopify.resourcePicker({ type: "product" });
@@ -210,14 +224,24 @@ export default function ProductSpecsHome() {
       <s-button
         slot="primary-action"
         onClick={pickProduct}
-        disabled={pickerBusy || busy}
+        disabled={pickerBusy || busy || setupBlocked}
       >
         Edit a product
       </s-button>
 
-      {pickerError && (
-        <s-banner tone="critical">{pickerError}</s-banner>
+      {setupBlocked && (
+        <s-banner tone="critical" heading="Specification setup is unavailable">
+          {setupProblems.map((problem) => (
+            <s-paragraph key={problem}>{problem}</s-paragraph>
+          ))}
+          <s-paragraph>
+            Editing is disabled until this is resolved. Reload the page to
+            try setup again.
+          </s-paragraph>
+        </s-banner>
       )}
+
+      {pickerError && <s-banner tone="critical">{pickerError}</s-banner>}
 
       {products.some((product) => product.malformed) && (
         <s-banner tone="warning">
@@ -225,47 +249,49 @@ export default function ProductSpecsHome() {
         </s-banner>
       )}
 
-      <s-section heading="Trailhead Gear specs">
-        <s-table
-          paginate
-          hasNextPage={pageInfo.hasNextPage && !busy}
-          hasPreviousPage={pageInfo.hasPreviousPage && !busy}
-          onNextPage={() => changePage("next")}
-          onPreviousPage={() => changePage("previous")}
-        >
-          <s-table-header-row>
-            <s-table-header>Product</s-table-header>
-            <s-table-header>Weight</s-table-header>
-            <s-table-header>Waterproof rating</s-table-header>
-            <s-table-header>Materials</s-table-header>
-            <s-table-header>Status</s-table-header>
-          </s-table-header-row>
-          <s-table-body>
-            {products.map((product) => (
-              <s-table-row key={product.id}>
-                <s-table-cell>
-                  <Link to={`/app/products/${product.id.split("/").pop()}`}>
-                    {product.title}
-                  </Link>
-                </s-table-cell>
-                <s-table-cell>{product.weightText}</s-table-cell>
-                <s-table-cell>{product.ratingText}</s-table-cell>
-                <s-table-cell>{product.materialsText}</s-table-cell>
-                <s-table-cell>
-                  {product.malformed ? (
-                    <s-badge tone="warning">Specs need review</s-badge>
-                  ) : product.missing.length ? (
-                    <s-badge tone="warning">Missing specs</s-badge>
-                  ) : (
-                    <s-badge tone="success">Complete specs</s-badge>
-                  )}
-                </s-table-cell>
-              </s-table-row>
-            ))}
-          </s-table-body>
-        </s-table>
-        {!products.length && <s-paragraph>No products found.</s-paragraph>}
-      </s-section>
+      {!setupBlocked && (
+        <s-section heading="Trailhead Gear specs">
+          <s-table
+            paginate
+            hasNextPage={pageInfo.hasNextPage && !busy}
+            hasPreviousPage={pageInfo.hasPreviousPage && !busy}
+            onNextPage={() => changePage("next")}
+            onPreviousPage={() => changePage("previous")}
+          >
+            <s-table-header-row>
+              <s-table-header>Product</s-table-header>
+              <s-table-header>Weight</s-table-header>
+              <s-table-header>Waterproof rating</s-table-header>
+              <s-table-header>Materials</s-table-header>
+              <s-table-header>Status</s-table-header>
+            </s-table-header-row>
+            <s-table-body>
+              {products.map((product) => (
+                <s-table-row key={product.id}>
+                  <s-table-cell>
+                    <Link to={`/app/products/${product.id.split("/").pop()}`}>
+                      {product.title}
+                    </Link>
+                  </s-table-cell>
+                  <s-table-cell>{product.weightText}</s-table-cell>
+                  <s-table-cell>{product.ratingText}</s-table-cell>
+                  <s-table-cell>{product.materialsText}</s-table-cell>
+                  <s-table-cell>
+                    {product.malformed ? (
+                      <s-badge tone="warning">Specs need review</s-badge>
+                    ) : product.missing.length ? (
+                      <s-badge tone="warning">Missing specs</s-badge>
+                    ) : (
+                      <s-badge tone="success">Complete specs</s-badge>
+                    )}
+                  </s-table-cell>
+                </s-table-row>
+              ))}
+            </s-table-body>
+          </s-table>
+          {!products.length && <s-paragraph>No products found.</s-paragraph>}
+        </s-section>
+      )}
     </s-page>
   );
 }
