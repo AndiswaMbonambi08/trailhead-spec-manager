@@ -235,3 +235,214 @@ Shopify:
 Internationalization:
 
 - [Internationalizing your app](https://shopify.dev/docs/apps/best-practices/internationalization/getting-started)
+
+
+---
+
+# Assignment 13.4: Trailhead Gear Spec Manager
+
+Implementation plan recorded before custom route changes.
+Items marked for verification are not claimed complete.
+## App decisions
+
+### 1. Routes and server responsibilities
+
+- /app: authenticated loader reads a page of ten products, their three
+  specification metafields, pagination information and required definitions.
+- /app/products/:id: authenticated loader reads the selected product,
+  its existing specifications and the definitions used by the form.
+- /app/products/:id: authenticated action reads the submitted form,
+  obtains current definition constraints, validates the submission and
+  performs the permitted writes using GraphQL variables.
+- Every loader and action calls authenticate.admin(request) before
+  accessing product data or processing submitted values.
+- Keep the template's authentication and required webhook routes.
+  Remove demo pages and demo navigation only.
+- Definition setup runs on the authenticated server before editing is
+  enabled. Confirm its exact placement before implementing routes.
+
+### 2. Scopes
+
+Provisional minimum: read_products and write_products.
+
+Map product reads, definition reads, specification writes and definition
+creation to the scopes listed on their current API reference pages.
+Remove redundant scopes where the documented write scope covers reads.
+Do not request unrelated customer, order or theme access.
+
+Do not finalise shopify.app.toml until this mapping is verified.
+
+### 3. Missing specifications
+
+The badge concerns custom.weight, custom.waterproof_rating and
+custom.materials. It does not require custom.size_chart.
+
+A product has complete specs only when all three contain usable values
+according to the same presence rules used by the Assignment 13.3 theme.
+
+Confirm the theme's Liquid checks before implementing this predicate.
+Missing, empty and malformed data must not crash the product table.
+
+### 4. Form inputs and server validation
+
+- Product identity comes from the route and is validated on the server.
+- Define an explicit allowlist of submitted fields. Reject unexpected
+  business fields and duplicate scalar fields.
+- Weight consists of a number and a supported unit. Reject non-finite,
+  zero and negative values, unknown units and values outside the
+  definition's limits, comparing bounds in a common unit.
+- Permit an entirely empty weight as a request to remove that metafield.
+  Reject a partially completed weight.
+- Read waterproof rating choices from the current Shopify definition.
+  Use those choices for both the select and the server validator.
+  Never maintain a second hard-coded list.
+- An empty rating requests removal.
+- Materials are a list of strings. Trim entries, drop blanks and
+  duplicates, and enforce documented application limits alongside any
+  definition constraints. Record exact limits before implementation.
+- An empty materials list requests removal.
+- Keep the validator independent of Shopify: pass current constraints
+  into a pure function so it can be unit tested.
+- Use variables for all values sent to GraphQL.
+- Map validation errors and Shopify userErrors to their fields.
+  Preserve submitted values on refusal.
+- Only show a success toast after all required writes succeed.
+
+Deletion API behaviour and the assignment's single-metafieldsSet
+requirement must be reconciled against the current reference before
+writing the save action. Do not assume blank or null deletes a metafield.
+
+### 5. Setup on another store
+
+Create missing PRODUCT definitions for custom.weight,
+custom.waterproof_rating and custom.materials.
+
+Match the actual Assignment 13.3 definitions: type, validations and
+storefront access. Read and record the exact settings before coding.
+
+Leave existing definitions unchanged. If existing definitions are
+incompatible with the app, explain the problem rather than silently
+overwriting them.
+
+After a concurrent create conflict, re-read the definition and verify it
+exists in a usable form. Do not treat every create error as success.
+
+Show actionable setup errors on the home page and block editing when
+required setup is unavailable.
+
+Create definitions only. Never populate sample product specifications.
+
+### 6. Pagination and query cost
+
+Load ten products per page.
+
+- Forward: first: 10 with the previous page's endCursor as after.
+- Backward: last: 10 with the current page's startCursor as before.
+- Initial page: first: 10 without a cursor.
+- Reject incompatible or malformed pagination parameters.
+- Return hasNextPage, hasPreviousPage, startCursor and endCursor.
+- Connect navigation to the table's nextpage and previouspage events.
+- Never load the entire catalogue to paginate or filter in memory.
+- Capture actual requested and actual query costs from API responses;
+  do not invent a fixed cost.
+
+### 7. Data ownership
+
+Product specs belong in merchant-owned custom metafields because the
+theme and merchant use them outside this app.
+
+Do not duplicate product specs in app-owned metafields or a database.
+Do not introduce app-owned metafields without a concrete requirement.
+
+Keep app sessions in the template's server-side session database.
+Keep private app-only data in a database if such data becomes necessary.
+
+Never commit tokens, .env files, session databases or database journals.
+
+### 8. What automated checks cannot prove
+
+Typecheck verifies supported component properties and TypeScript usage.
+Lint checks configured code-quality rules.
+Unit tests verify validation and other isolated logic.
+
+These do not establish that installation, permissions, embedded
+navigation, resource picker cancellation, save-bar behaviour, toast
+timing or theme rendering work.
+
+Verify those manually inside the Shopify admin.
+
+Also verify:
+- Next and previous navigation across at least three product pages.
+- Invalid input retains its value and shows a field-level error.
+- Repeated save clicks cannot cause duplicate submissions.
+- Clearing fields removes metafields rather than saving blanks.
+- A definition choice changed in admin updates both UI and validation.
+- Another person's fresh development store installs and works without
+  manually created definitions.
+- An unauthenticated GET and POST return no product data.
+- Theme product page, product card and weight stat reflect saved values.
+
+## Evidence checklist
+
+Do not mark these complete until the output or screenshot exists.
+
+- Home page, page one, page three and cancelled resource picker.
+- Successful save and toast.
+- Saved spec on theme product page, card and stat.
+- Field-level refusal with input retained.
+- Partner's fresh-store screenshot and reproduction steps.
+- Tests covering an invalid rating and negative weight.
+- Definition-choice change followed by both UI and server.
+- Misspelt Polaris prop causing typecheck failure, then restored.
+- Misspelt query field causing a visible/logged failure, then restored.
+- Broken negative-weight validation causing a test failure, then restored.
+- Unauthenticated GET and POST against a built app using dummy keys.
+- Final clean typecheck, lint and test results.
+
+## Validation test cases
+
+These are planned tests, not passing results.
+
+### Weight
+- Accept a positive finite number with a supported unit.
+- Accept equivalent valid weights expressed in different supported units.
+- Accept the definition's exact minimum and maximum.
+- Reject values below the minimum and above the maximum.
+- Reject -60 g, zero, NaN, Infinity and non-numeric text.
+- Reject an unknown unit.
+- Reject a number without a unit.
+- Treat an empty number with the form's default unit as removal.
+- Never convert an empty numeric string to zero.
+
+### Waterproof rating
+- Accept a value from the supplied definition choices.
+- Reject a value not in the supplied choices.
+- Treat an empty value as removal.
+- When supplied choices change, accept the new choice and reject the
+  removed choice without changing validator code.
+
+### Materials
+- Trim each entry.
+- Remove blank entries.
+- Remove exact duplicates after trimming, preserving first-entry order.
+- Preserve meaningful casing rather than silently rewriting names.
+- Reject entries or lists exceeding the documented limits.
+- Treat a list with no remaining entries as removal.
+
+### Request shape
+- Reject unexpected submitted business fields.
+- Reject duplicate scalar fields.
+- Reject file uploads where text is expected.
+- Reject malformed materials input.
+- Validate the route product ID separately from editable form data.
+- Never accept an owner ID, namespace, metafield type or validation
+  choices supplied by the browser as authoritative.
+
+### Action integration
+- Authenticate before reading product data or processing the form.
+- Invalid input triggers no write calls.
+- A refused submission retains the merchant's input.
+- Map Shopify userErrors to the appropriate field where possible.
+- Show non-field errors without claiming success.
+- Only report success after every required write succeeds.
+- Verify empty-field deletion against the actual API, not just mocks.
