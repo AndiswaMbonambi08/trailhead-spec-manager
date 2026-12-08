@@ -1,0 +1,36 @@
+﻿query DeliveryInput {
+  cart {
+    lines {
+      quantity
+      cost {
+        subtotalAmount {
+          amount
+          currencyCode
+        }
+      }
+      merchandise {
+        __typename
+        ... on ProductVariant {
+          requiresShipping
+          weight
+          weightUnit
+          product {
+            isGiftCard
+          }
+        }
+      }
+    }
+    deliveryGroups {
+      deliveryOptions {
+        handle
+        deliveryMethodType
+      }
+    }
+  }
+  discount {
+    discountClasses
+    metafield(namespace: "$app:kit-deal", key: "configuration") {
+      jsonValue
+    }
+  }
+}

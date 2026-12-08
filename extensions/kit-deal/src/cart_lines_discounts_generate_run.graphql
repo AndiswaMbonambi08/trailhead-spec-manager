@@ -1,0 +1,27 @@
+﻿query CartInput {
+  cart {
+    cost {
+      subtotalAmount {
+        currencyCode
+      }
+    }
+    lines {
+      id
+      merchandise {
+        __typename
+        ... on ProductVariant {
+          product {
+            productType
+            isGiftCard
+          }
+        }
+      }
+    }
+  }
+  discount {
+    discountClasses
+    metafield(namespace: "$app:kit-deal", key: "configuration") {
+      jsonValue
+    }
+  }
+}
