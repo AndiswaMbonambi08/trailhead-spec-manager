@@ -1,61 +1,38 @@
-import {
-  DeliveryDiscountSelectionStrategy,
-  DeliveryMethod,
-  DiscountClass,
-} from "../generated/api";
+import { logConfiguration } from "./configuration-log.js";
+import { evaluateShipping } from "./shipping.js";
+import { validateConfiguration } from "./configuration.js";
 
 /**
-  * @typedef {import("../generated/api").DeliveryInput} RunInput
-  * @typedef {import("../generated/api").CartDeliveryOptionsDiscountsGenerateRunResult} CartDeliveryOptionsDiscountsGenerateRunResult
-  */
-
-/**
-  * @param {RunInput} input
-  * @returns {CartDeliveryOptionsDiscountsGenerateRunResult}
-  */
-
+ * @param {import("../generated/api").DeliveryInput} input
+ * @returns {import("../generated/api").CartDeliveryOptionsDiscountsGenerateRunResult}
+ */
 export function cartDeliveryOptionsDiscountsGenerateRun(input) {
-  const hasShippingDiscountClass = input.discount.discountClasses.includes(
-    DiscountClass.Shipping,
+  const config = validateConfiguration(
+    input?.discount?.metafield?.jsonValue,
   );
 
-  if (!hasShippingDiscountClass) {
-    return {operations: []};
-  }
+  logConfiguration("shipping", config);
 
-  // Discount only the groups with shipping options.
-  const targets = input.cart.deliveryGroups
-    // If you also want to apply a discount for other delivery methods (e.g. LOCAL), ensure to account for that here.
-    .filter(({deliveryOptions}) =>
-      deliveryOptions.some(
-        ({deliveryMethodType}) =>
-          deliveryMethodType === DeliveryMethod.Shipping,
-      ),
-    )
-    .map(({id}) => ({deliveryGroup: {id}}));
+  const result = evaluateShipping(input);
 
-  if (targets.length === 0) {
-    return {operations: []};
+  if (!result) {
+    return { operations: [] };
   }
 
   return {
-    operations: [
-      {
-        deliveryDiscountsAdd: {
-          candidates: [
-            {
-              message: "FREE DELIVERY",
-              targets,
-              value: {
-                percentage: {
-                  value: 100,
-                },
-              },
-            },
-          ],
-          selectionStrategy: DeliveryDiscountSelectionStrategy.All,
-        },
+    operations: [{
+      deliveryDiscountsAdd: {
+        candidates: [{
+          message: "Kit deal: free shipping",
+          targets: result.optionHandles.map((handle) => ({
+            deliveryOption: { handle },
+          })),
+          value: {
+            percentage: { value: 100 },
+          },
+        }],
+        selectionStrategy: "ALL",
       },
-    ],
+    }],
   };
 }

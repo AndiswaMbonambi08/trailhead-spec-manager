@@ -1,96 +1,40 @@
-import {
-  DiscountClass,
-  OrderDiscountSelectionStrategy,
-  ProductDiscountSelectionStrategy,
-} from '../generated/api';
-
+import { logConfiguration } from "./configuration-log.js";
+import { evaluateKit } from "./kit.js";
+import { validateConfiguration } from "./configuration.js";
 
 /**
-  * @typedef {import("../generated/api").CartInput} RunInput
-  * @typedef {import("../generated/api").CartLinesDiscountsGenerateRunResult} CartLinesDiscountsGenerateRunResult
-  */
-
-/**
-  * @param {RunInput} input
-  * @returns {CartLinesDiscountsGenerateRunResult}
-  */
-
+ * @param {import("../generated/api").CartInput} input
+ * @returns {import("../generated/api").CartLinesDiscountsGenerateRunResult}
+ */
 export function cartLinesDiscountsGenerateRun(input) {
-  if (!input.cart.lines.length) {
-    return {operations: []};
-  }
-
-  const hasOrderDiscountClass = input.discount.discountClasses.includes(
-    DiscountClass.Order,
-  );
-  const hasProductDiscountClass = input.discount.discountClasses.includes(
-    DiscountClass.Product,
+  const config = validateConfiguration(
+    input?.discount?.metafield?.jsonValue,
   );
 
-  if (!hasOrderDiscountClass && !hasProductDiscountClass) {
-    return {operations: []};
-  }
+  logConfiguration("kit", config);
 
-  const maxCartLine = input.cart.lines.reduce((maxLine, line) => {
-    if (line.cost.subtotalAmount.amount > maxLine.cost.subtotalAmount.amount) {
-      return line;
-    }
-    return maxLine;
-  }, input.cart.lines[0]);
+  const result = evaluateKit(input);
 
-  const operations = [];
-
-  if (hasOrderDiscountClass) {
-    operations.push({
-      orderDiscountsAdd: {
-        candidates: [
-          {
-            message: '10% OFF ORDER',
-            targets: [
-              {
-                orderSubtotal: {
-                  excludedCartLineIds: [],
-                },
-              },
-            ],
-            value: {
-              percentage: {
-                value: 10,
-              },
-            },
-          },
-        ],
-        selectionStrategy: OrderDiscountSelectionStrategy.First,
-      },
-    });
-  }
-
-  if (hasProductDiscountClass) {
-    operations.push({
-      productDiscountsAdd: {
-        candidates: [
-          {
-            message: '20% OFF PRODUCT',
-            targets: [
-              {
-                cartLine: {
-                  id: maxCartLine.id,
-                },
-              },
-            ],
-            value: {
-              percentage: {
-                value: 20,
-              },
-            },
-          },
-        ],
-        selectionStrategy: ProductDiscountSelectionStrategy.First,
-      },
-    });
+  if (!result) {
+    return { operations: [] };
   }
 
   return {
-    operations,
+    operations: [{
+      productDiscountsAdd: {
+        candidates: [{
+          message:
+            `Kit deal: ${result.percentage}% off main gear ` +
+            `(${result.kinds} kinds)`,
+          targets: result.lineIds.map((id) => ({
+            cartLine: { id },
+          })),
+          value: {
+            percentage: { value: result.percentage },
+          },
+        }],
+        selectionStrategy: "FIRST",
+      },
+    }],
   };
 }

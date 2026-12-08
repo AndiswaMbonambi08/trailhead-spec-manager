@@ -552,3 +552,219 @@ Implemented in `app/lib/spec-manager/*.test.ts`. Results come from running
   treat other errors as success.
 - One `metafieldsSet` for stored values, a separate `metafieldsDelete` only
   for cleared fields that exist, and partial failure reporting.
+## Discount decisions — working draft
+
+Status: Proposed decisions before implementation. Not yet tested.
+
+### 1. Discount classes and targets
+Use PRODUCT for the kit discount and SHIPPING for free shipping.
+Keep both rules in one discount extension:
+- cart.lines.discounts.generate.run: kit discount.
+- cart.delivery-options.discounts.generate.run: shipping discount.
+Do not request the ORDER class.
+
+### 2. Input queries
+Final field-by-field queries will be documented after checking the
+generated schema and target inputs. Request only fields the code reads.
+Do not request product descriptions, images, tags or collections.
+
+### 3. Business-rule decisions
+- Count distinct, exact productType values from the configured main-gear list.
+- Quantities and separate variants of the same type do not add kinds.
+- Accessories never count as a kind or receive the kit discount.
+- Apply one selected tier to every eligible main-gear line.
+- Proposed shipping threshold: merchandise subtotal BEFORE the kit discount,
+  excluding shipping and taxes. Confirm the input field semantics first.
+- Exactly R2500 qualifies; R2499.99 does not.
+- Exactly 10 kg qualifies; more than 10 kg does not.
+- Count physical accessories towards shipping weight.
+- Multiply each physical variant's weight by its cart-line quantity.
+- Convert each weight using its declared unit.
+- Non-shipping items contribute no shipping weight.
+- Unknown or invalid physical weight means no free shipping, not zero weight.
+- Discount shipping options only; leave pickup unchanged.
+- Restrict the configured rand threshold to ZAR carts.
+- Empty carts return no operations.
+
+Gift-card purchase value and mixed delivery-group handling still need
+explicit decisions after inspecting the available input fields.
+
+### 4. Tests before implementation
+Create the complete test-cart table before custom function code.
+Cover distinct kinds, accessories, empty carts, threshold boundaries,
+weight boundaries, quantities, all four weight units, pickup,
+non-variant merchandise and invalid configuration.
+Every decision must have a test.
+
+### 5. Merchant configuration
+Proposed discount metafield:
+namespace: $app:kit-deal
+key: configuration
+type: json
+
+Proposed value:
+{
+  "mainGearTypes": ["Jacket", "Tent", "Boots", "Pack"],
+  "tiers": [
+    { "minimumKinds": 2, "percentage": 5 },
+    { "minimumKinds": 3, "percentage": 10 }
+  ],
+  "shipping": {
+    "minimumSubtotal": 2500,
+    "maximumWeightGrams": 10000,
+    "currencyCode": "ZAR"
+  }
+}
+
+The numbers and type list belong in configuration, not function code.
+Merchant changes will go through an authorised app operation.
+Configuration access details must be verified before implementation.
+
+### 6. Invalid configuration
+Fail closed: missing, malformed or invalid configuration disables both rules.
+Return no operations successfully; never fall back to promotional defaults.
+Use one pure validation function shared by both targets.
+Reject unknown fields, empty type lists, duplicate types, invalid tiers,
+non-numeric values, non-finite values, percentages outside 0–100,
+negative thresholds and negative weight limits.
+Never log customer data or credentials.
+Keep diagnostic logging concise.
+
+### 7. Other discounts
+Proposed combinesWith:
+productDiscounts: false
+orderDiscounts: false
+shippingDiscounts: false
+
+Both savings belong to this single discount.
+Do not stack this promotion with separate discounts.
+When discounts cannot combine, checkout selects the best eligible
+discount or combination. Verify the actual customer message in checkout.
+
+### Evidence still required
+Unchanged-template first commit; completed decisions and test-cart table;
+passing tests, lint and typecheck; six checkout cases;
+10% to 15% configuration change without deployment;
+bad-configuration successful run; replay; four intentional failure checks.
+
+
+### Resolved gaps and required test carts
+
+The shipping threshold uses merchandise value before the kit discount,
+excluding gift-card purchases, shipping and taxes. Digital merchandise
+can contribute value but contributes no physical weight.
+
+For mixed pickup/shipping carts, use the whole cart's qualifying value
+and all physical-item weight. Only SHIPPING delivery options receive
+free shipping. Pickup options remain unchanged.
+
+Unknown merchandise prevents free shipping because its physical weight
+cannot be established safely. Known main-gear variants can still receive
+the kit discount. Invalid configuration disables both rules.
+
+These decisions supersede the open questions in the initial draft.
+Fixtures below use synthetic prices and weights, not assumed CSV values.
+Unless specified, use valid configuration, ZAR and a shipping option.
+
+| Test cart or condition | Kit result | Shipping result |
+|---|---|---|
+| Empty cart | None | None |
+| One Jacket, R300 | None | None |
+| Three Jackets across multiple lines, R300 | None | None |
+| Jacket + Tent, R1000, 5 kg | 5% on main gear | None |
+| Jacket + Boots + Pack + Accessory, R2000 | 10% on main gear; accessory unchanged | None |
+| All four main types, R2000 | 10% on main gear | None |
+| Accessories only, R300, 1 kg | None | None |
+| Accessories only, R2500, 1 kg | None | Free |
+| R2499.99, 1 kg | Depends on kinds | None |
+| R2500 before kit discount, 1 kg | Depends on kinds | Free even if kit reduces value below R2500 |
+| R2500, exactly 10000 g | Depends on kinds | Free |
+| R2500, 10000.01 g | Depends on kinds | None |
+| Family Cabin Tent 9500 g + Boots 1000 g, R2500 | 5% | None |
+| One kind, quantity 2, each 6000 g, R2500 | None | None |
+| R2500, 10 KILOGRAMS | Depends on kinds | Free |
+| R2500, 11 KILOGRAMS | Depends on kinds | None |
+| R2500, 400 OUNCES | Depends on kinds | None |
+| R2500, 23 POUNDS | Depends on kinds | None |
+| R2500, 100 OUNCES | Depends on kinds | Free |
+| R2500, 10 POUNDS | Depends on kinds | Free |
+| R300 supplied as a string, 1 kg | Depends on kinds | None |
+| R2500, physical weight null, negative or non-finite | Depends on kinds | None |
+| R2500, unknown weight unit | Depends on kinds | None |
+| Non-shipping digital map with null weight | No extra kind | Adds value, adds no weight |
+| Gift card R2500 + physical item R300 | Depends on physical kinds | None |
+| Pickup option only | Depends on kinds | None |
+| Mixed pickup and shipping options, qualifying cart | Depends on kinds | Shipping options only |
+| Non-variant merchandise | Do not count or target it | None |
+| Non-ZAR cart | None | None |
+| Three kinds with configured upper tier 15% | 15% on main gear | Normal shipping rules |
+| Missing configuration | None | None |
+| Malformed JSON configuration | None | None |
+| Percentage 150 | None | None |
+| Weight limit "ten" | None | None |
+| Negative configured weight limit | None | None |
+| Empty main-gear type list | None | None |
+| Unknown configuration field | None | None |
+| Duplicate types or invalid tier ordering | None | None |
+
+Each "depends on kinds" row will receive an explicit cart and percentage
+when converted into executable fixtures. No claimed test passes yet.
+
+### Input-query field plan
+
+Both targets:
+- discount.discountClasses: check that the required class is enabled.
+- discount.metafield(namespace: "$app:kit-deal", key: "configuration")
+  { jsonValue }: read this discount's merchant settings.
+
+Product target:
+- cart.lines.id: target eligible cart lines.
+- cart.lines.merchandise.__typename: safely distinguish variants.
+- ProductVariant.product.productType: count distinct configured gear types.
+- ProductVariant.product.isGiftCard: never count or discount gift cards.
+- cart.cost.subtotalAmount.currencyCode: match the configured currency.
+No quantities are needed for counting kinds.
+
+Shipping target:
+- cart.lines.quantity: multiply variant weight by quantity.
+- cart.lines.cost.subtotalAmount.amount: sum pre-discount merchandise value.
+- cart.lines.cost.subtotalAmount.currencyCode: verify line currency.
+- cart.lines.merchandise.__typename: detect unsupported merchandise.
+- ProductVariant.requiresShipping: exclude digital weight.
+- ProductVariant.weight and weightUnit: calculate physical weight in grams.
+- ProductVariant.product.isGiftCard: exclude gift-card purchase value.
+- cart.deliveryGroups.id: identify delivery targets.
+- cart.deliveryGroups.deliveryOptions.deliveryMethodType: distinguish shipping
+  from pickup. Final target granularity must be checked against the output
+  schema before implementation so pickup cannot receive the discount.
+
+Do not use cart-level subtotal as a substitute for pre-product-discount
+line subtotals. The generated schema explicitly describes line
+subtotalAmount as the cost before item discounts.
+
+Asking for "everything" would add unused titles, vendor, handles,
+collection membership, metafields and other selections. These increase
+query bytes, input payload and processing; some selections also carry
+schema cost or scaling limits. GraphQL requires explicit selections.
+Measure the final queries rather than inventing a cost estimate.
+
+Configuration ownership:
+The discount owns the JSON metafield. The app writes its reserved namespace.
+An authorised merchant changes settings through the app, not function code.
+The proposed basic UI is optional; required changes use the app's
+authenticated administration workflow.
+
+Validation policy:
+Reject unknown keys at every level. Zero percentages and zero limits are
+valid disabling/boundary values; output logic must not emit a 0% candidate.
+Tier minimums must be positive increasing integers within the type count.
+Tier percentages must be non-decreasing and within 0–100.
+Conversion constants and validation bounds are not promotional settings.
+
+### Final query refinement
+Shipping targets individual deliveryOption handles, as supported by the
+generated schema. Request deliveryOptions.handle and deliveryMethodType.
+Do not request deliveryGroups.id: the implementation does not use it.
+No ORDER-class calculation remains in the customised product target.
+The shipping percentage of 100 means "free shipping"; it is not a
+merchant-configurable kit tier or eligibility threshold.

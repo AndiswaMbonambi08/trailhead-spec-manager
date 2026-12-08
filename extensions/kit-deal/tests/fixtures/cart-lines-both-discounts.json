@@ -4,61 +4,113 @@
     "target": "cart.lines.discounts.generate.run",
     "input": {
       "cart": {
+        "cost": {
+          "subtotalAmount": {
+            "currencyCode": "ZAR"
+          }
+        },
         "lines": [
           {
             "id": "gid://shopify/CartLine/0",
-            "cost": {
-              "subtotalAmount": {
-                "amount": "6.0"
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "product": {
+                "productType": "Jacket",
+                "isGiftCard": false
+              }
+            }
+          },
+          {
+            "id": "gid://shopify/CartLine/1",
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "product": {
+                "productType": "Tent",
+                "isGiftCard": false
+              }
+            }
+          },
+          {
+            "id": "gid://shopify/CartLine/2",
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "product": {
+                "productType": "Boots",
+                "isGiftCard": false
+              }
+            }
+          },
+          {
+            "id": "gid://shopify/CartLine/3",
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "product": {
+                "productType": "Accessory",
+                "isGiftCard": false
               }
             }
           }
         ]
       },
       "discount": {
-        "discountClasses": ["PRODUCT", "ORDER", "SHIPPING"]
-      }
-    },
-    "inputBytes": 126,
-    "output": {
-      "operations": [
-        {
-          "orderDiscountsAdd": {
-            "candidates": [
+        "discountClasses": [
+          "PRODUCT",
+          "SHIPPING"
+        ],
+        "metafield": {
+          "jsonValue": {
+            "mainGearTypes": [
+              "Jacket",
+              "Tent",
+              "Boots",
+              "Pack"
+            ],
+            "tiers": [
               {
-                "message": "10% OFF ORDER",
-                "targets": [
-                  {
-                    "orderSubtotal": {
-                      "excludedCartLineIds": []
-                    }
-                  }
-                ],
-                "value": {
-                  "percentage": {
-                    "value": 10.0
-                  }
-                }
+                "minimumKinds": 2,
+                "percentage": 5
+              },
+              {
+                "minimumKinds": 3,
+                "percentage": 10
               }
             ],
-            "selectionStrategy": "FIRST"
+            "shipping": {
+              "minimumSubtotal": 2500,
+              "maximumWeightGrams": 10000,
+              "currencyCode": "ZAR"
+            }
           }
-        },
+        }
+      }
+    },
+    "output": {
+      "operations": [
         {
           "productDiscountsAdd": {
             "candidates": [
               {
-                "message": "20% OFF PRODUCT",
+                "message": "Kit deal: 10% off main gear (3 kinds)",
                 "targets": [
                   {
                     "cartLine": {
                       "id": "gid://shopify/CartLine/0"
                     }
+                  },
+                  {
+                    "cartLine": {
+                      "id": "gid://shopify/CartLine/1"
+                    }
+                  },
+                  {
+                    "cartLine": {
+                      "id": "gid://shopify/CartLine/2"
+                    }
                   }
                 ],
                 "value": {
                   "percentage": {
-                    "value": 20.0
+                    "value": 10
                   }
                 }
               }

@@ -4,19 +4,63 @@
     "target": "cart.lines.discounts.generate.run",
     "input": {
       "cart": {
+        "cost": {
+          "subtotalAmount": {
+            "currencyCode": "ZAR"
+          }
+        },
         "lines": [
           {
             "id": "gid://shopify/CartLine/0",
-            "cost": {
-              "subtotalAmount": {
-                "amount": "100.0"
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "product": {
+                "productType": "Jacket",
+                "isGiftCard": false
+              }
+            }
+          },
+          {
+            "id": "gid://shopify/CartLine/1",
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "product": {
+                "productType": "Tent",
+                "isGiftCard": false
               }
             }
           }
         ]
       },
       "discount": {
-        "discountClasses": ["PRODUCT"]
+        "discountClasses": [
+          "PRODUCT"
+        ],
+        "metafield": {
+          "jsonValue": {
+            "mainGearTypes": [
+              "Jacket",
+              "Tent",
+              "Boots",
+              "Pack"
+            ],
+            "tiers": [
+              {
+                "minimumKinds": 2,
+                "percentage": 5
+              },
+              {
+                "minimumKinds": 3,
+                "percentage": 10
+              }
+            ],
+            "shipping": {
+              "minimumSubtotal": 2500,
+              "maximumWeightGrams": 10000,
+              "currencyCode": "ZAR"
+            }
+          }
+        }
       }
     },
     "output": {
@@ -25,17 +69,22 @@
           "productDiscountsAdd": {
             "candidates": [
               {
-                "message": "20% OFF PRODUCT",
+                "message": "Kit deal: 5% off main gear (2 kinds)",
                 "targets": [
                   {
                     "cartLine": {
                       "id": "gid://shopify/CartLine/0"
                     }
+                  },
+                  {
+                    "cartLine": {
+                      "id": "gid://shopify/CartLine/1"
+                    }
                   }
                 ],
                 "value": {
                   "percentage": {
-                    "value": 20.0
+                    "value": 5
                   }
                 }
               }
